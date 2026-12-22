@@ -36,14 +36,17 @@ export function Visualizer({ audioRef, playing, theme }: Props) {
 
     const ctx2d = canvas.getContext('2d')
     if (!ctx2d) return
-    const dpr = Math.min(window.devicePixelRatio || 1, 2)
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+    const dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1.5 : 2)
+    let redrawIdle: (() => void) | null = null
     const resize = () => {
       const rect = canvas.getBoundingClientRect()
-      const w = Math.max(200, Math.round(rect.width))
-      const h = Math.max(80, Math.round(rect.height))
+      const w = Math.max(160, Math.round(rect.width))
+      const h = Math.max(60, Math.round(rect.height))
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         canvas.width = Math.round(w * dpr)
         canvas.height = Math.round(h * dpr)
+        if (!playing) redrawIdle?.()
       }
     }
     resize()
@@ -54,12 +57,14 @@ export function Visualizer({ audioRef, playing, theme }: Props) {
     let raf = 0
     let phase = 0
     let last = performance.now()
+    let running = false
 
     const palette = theme === 'dopamine'
       ? ['#ffe600', '#ff2e93', '#7c3aed', '#00d4ff', '#ff7a00']
       : ['#f9a8d4', '#c4b5fd', '#93c5fd', '#99f6e4', '#fde68a']
 
     const frame = (now: number) => {
+      running = false
       const dt = Math.min(0.05, (now - last) / 1000)
       last = now
       phase += dt * (playing ? 2.2 : 0.6)
@@ -102,11 +107,40 @@ export function Visualizer({ audioRef, playing, theme }: Props) {
       ctx2d.lineTo(w, baseY + 3)
       ctx2d.stroke()
 
+      // Keep animating only while audio is actually playing and the tab is visible.
+      if (playing && !document.hidden) {
+        running = true
+        raf = requestAnimationFrame(frame)
+      }
+    }
+
+    const start = () => {
+      if (running || document.hidden) return
+      last = performance.now()
+      running = true
       raf = requestAnimationFrame(frame)
     }
-    raf = requestAnimationFrame(frame)
+
+    redrawIdle = () => {
+      if (!playing) frame(performance.now())
+    }
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        running = false
+        cancelAnimationFrame(raf)
+      } else if (playing) {
+        start()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    if (playing) start()
+    else frame(performance.now())
+
     return () => {
       cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', onVisibility)
       ro?.disconnect()
     }
   }, [audioRef, playing, theme])

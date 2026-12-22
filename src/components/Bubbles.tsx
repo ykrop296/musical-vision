@@ -64,9 +64,12 @@ export function Bubbles({ enabled }: { enabled: boolean }) {
     const ctx = canvas.getContext('2d')
     if (!ctx) return
     const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+    // Phones: lower canvas resolution and fewer bubbles to keep scrolling smooth and save battery.
+    const dpr = Math.min(window.devicePixelRatio || 1, coarse ? 1 : 1.5)
     let width = window.innerWidth
     let height = window.innerHeight
+    let redrawStatic: (() => void) | null = null
     const resize = () => {
       width = window.innerWidth
       height = window.innerHeight
@@ -75,10 +78,14 @@ export function Bubbles({ enabled }: { enabled: boolean }) {
       canvas.style.width = `${width}px`
       canvas.style.height = `${height}px`
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      redrawStatic?.()
     }
     resize()
 
-    const targetCount = () => Math.max(10, Math.min(36, Math.round((width * height) / 42000)))
+    const targetCount = () =>
+      coarse
+        ? Math.max(7, Math.min(14, Math.round((width * height) / 56000)))
+        : Math.max(10, Math.min(36, Math.round((width * height) / 42000)))
     let bubbles: Bubble[] = Array.from({ length: targetCount() }, () =>
       createBubble(width, height, false),
     ).map((b, i) => ({ ...b, y: ((i + 0.5) / targetCount()) * height }))
@@ -135,7 +142,8 @@ export function Bubbles({ enabled }: { enabled: boolean }) {
     let raf = 0
     let last = performance.now()
     let time = 0
-    let staticDrawn = false
+    let running = false
+    let paused = false
 
     const drawBubble = (b: Bubble) => {
       const hue = (b.hue + time * 9) % 360
@@ -179,6 +187,8 @@ export function Bubbles({ enabled }: { enabled: boolean }) {
     }
 
     const frame = (now: number) => {
+      running = false
+      if (paused) return
       const dt = Math.min(0.05, (now - last) / 1000)
       last = now
       time += dt
@@ -227,21 +237,47 @@ export function Bubbles({ enabled }: { enabled: boolean }) {
         ctx.globalAlpha = 1
       }
 
-      if (!reduced) raf = requestAnimationFrame(frame)
+      if (!reduced) {
+        running = true
+        raf = requestAnimationFrame(frame)
+      }
+    }
+
+    const start = () => {
+      if (reduced || running || paused) return
+      last = performance.now()
+      running = true
+      raf = requestAnimationFrame(frame)
+    }
+
+    const onVisibility = () => {
+      if (document.hidden) {
+        paused = true
+        running = false
+        cancelAnimationFrame(raf)
+      } else {
+        paused = false
+        start()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    redrawStatic = () => {
+      if (!reduced) return
+      ctx.clearRect(0, 0, width, height)
+      for (const b of bubbles) drawBubble(b)
     }
 
     if (reduced) {
       // One still frame of bubbles for users who prefer reduced motion.
-      if (!staticDrawn) {
-        staticDrawn = true
-        for (const b of bubbles) drawBubble(b)
-      }
+      redrawStatic()
     } else {
-      raf = requestAnimationFrame(frame)
+      start()
     }
 
     return () => {
       cancelAnimationFrame(raf)
+      document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerdown', onDown)
       window.removeEventListener('pointerleave', onLeave)

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ChangeEvent, DragEvent } from 'react'
+import type { ChangeEvent, DragEvent, ReactNode } from 'react'
 import { analyzePixels, analyzeSlice, decodeImage, summarizeSlices } from './lib/image'
 import type { Direction, ImageAnalysis, Slice } from './lib/image'
 import {
@@ -311,9 +311,70 @@ function SwitchButton({
   )
 }
 
+function useMediaQuery(query: string): boolean {
+  const getMatch = () => (typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query).matches : false)
+  const [matches, setMatches] = useState(getMatch)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia(query)
+    const onChange = () => setMatches(mql.matches)
+    onChange()
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', onChange)
+      return () => mql.removeEventListener('change', onChange)
+    }
+    mql.addListener(onChange)
+    return () => mql.removeListener(onChange)
+  }, [query])
+  return matches
+}
+
+/**
+ * Settings block: a regular panel on desktop, a collapsible accordion on phones
+ * (native <details>/<summary> — keyboard and screen-reader accessible, closed by default).
+ */
+function SettingsPanel({
+  id, eyebrow, title, summary, collapsible, children,
+}: {
+  id: string
+  eyebrow: string
+  title: string
+  summary?: string
+  collapsible: boolean
+  children: ReactNode
+}) {
+  if (!collapsible) {
+    return (
+      <section className="panel" aria-labelledby={`${id}-title`}>
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">{eyebrow}</p>
+            <h2 id={`${id}-title`}>{title}</h2>
+          </div>
+        </div>
+        {children}
+      </section>
+    )
+  }
+  return (
+    <details className="panel settings-acc">
+      <summary className="acc-summary">
+        <span className="acc-head">
+          <span className="eyebrow">{eyebrow}</span>
+          <span className="acc-title" id={`${id}-title`}>{title}</span>
+          {summary && <span className="acc-current">{summary}</span>}
+        </span>
+        <span className="acc-chevron" aria-hidden="true">▾</span>
+      </summary>
+      <div className="acc-body">{children}</div>
+    </details>
+  )
+}
+
 export default function App() {
   const [theme, setTheme] = useState<'dreamcore' | 'dopamine'>('dreamcore')
   const [view, setView] = useState<View>('studio')
+  const isPhone = useMediaQuery('(max-width: 860px)')
 
   const [photo, setPhoto] = useState<PhotoData | null>(null)
   const [scanStatus, setScanStatus] = useState<ScanStatus>('idle')
@@ -957,9 +1018,12 @@ export default function App() {
             type="button"
             className={`mic-btn${listening ? ' listening' : ''}`}
             aria-pressed={listening}
+            aria-label={listening ? 'Выключить голосовые команды' : 'Включить голосовые команды'}
+            title={listening ? 'Выключить голосовые команды' : 'Включить голосовые команды'}
             onClick={() => press('voice-mic', listening ? 'Голосовые команды включены. Микрофон слушает. Нажмите, чтобы выключить' : 'Голосовые команды: включить микрофон. Потребуется разрешение браузера', toggleListening)}
           >
-            <span aria-hidden="true">{listening ? '●' : '🎙'}</span> {listening ? 'Слушаю…' : 'Голос'}
+            <span aria-hidden="true">{listening ? '●' : '🎙'}</span>
+            <span className="mic-label">{listening ? 'Слушаю…' : 'Голос'}</span>
           </button>
         </div>
       </header>
@@ -1270,13 +1334,17 @@ export default function App() {
           </div>
 
           <aside className="col-settings" aria-label="Настройки">
-            <section className="panel" aria-labelledby="scan-settings-title">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">Шаг 2</p>
-                  <h2 id="scan-settings-title">Сканирование</h2>
-                </div>
-              </div>
+            {isPhone && (
+              <p className="settings-mobile-hint">Настройки собраны в раскрывающиеся разделы — нажмите на нужный, чтобы открыть его.</p>
+            )}
+
+            <SettingsPanel
+              id="scan-settings"
+              eyebrow="Шаг 2"
+              title="Сканирование"
+              summary={`${DIRECTIONS.find(d => d.value === settings.direction)?.label} · ${REGION_OPTIONS.find(r => r.value === settings.regions)?.label}`}
+              collapsible={isPhone}
+            >
               <label className="field-label" id="dir-label">Направление</label>
               <OptionButtons
                 label="Направление сканирования"
@@ -1295,15 +1363,15 @@ export default function App() {
                 onChange={v => updateSetting('regions', v, `Детализация: ${v} участков.`)}
                 press={press}
               />
-            </section>
+            </SettingsPanel>
 
-            <section className="panel" aria-labelledby="color-settings-title">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">Цвет и гармония</p>
-                  <h2 id="color-settings-title">Цветомузыка</h2>
-                </div>
-              </div>
+            <SettingsPanel
+              id="color-settings"
+              eyebrow="Цвет и гармония"
+              title="Цветомузыка"
+              summary={COLOR_SYSTEMS.find(c => c.value === settings.colorSystem)?.label}
+              collapsible={isPhone}
+            >
               <OptionButtons
                 label="Режим цветомузыки"
                 idPrefix="color-system"
@@ -1320,15 +1388,15 @@ export default function App() {
               >
                 ✦ Цвет, который можно услышать
               </button>
-            </section>
+            </SettingsPanel>
 
-            <section className="panel" aria-labelledby="expr-settings-title">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">Яркость и динамика</p>
-                  <h2 id="expr-settings-title">Выразительность</h2>
-                </div>
-              </div>
+            <SettingsPanel
+              id="expr-settings"
+              eyebrow="Яркость и динамика"
+              title="Выразительность"
+              summary={EXPRESSIONS.find(e => e.value === settings.expression)?.label}
+              collapsible={isPhone}
+            >
               <OptionButtons
                 label="Выразительность яркости"
                 idPrefix="expression"
@@ -1341,15 +1409,15 @@ export default function App() {
                 Светлые участки звучат выше, тёмные — ниже и глубже. Резкие перепады яркости дают акценты,
                 плавные градиенты — плавное развитие, повторяющиеся структуры — узнаваемые мотивы.
               </p>
-            </section>
+            </SettingsPanel>
 
-            <section className="panel" aria-labelledby="inst-settings-title">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">Тембры</p>
-                  <h2 id="inst-settings-title">Инструменты</h2>
-                </div>
-              </div>
+            <SettingsPanel
+              id="inst-settings"
+              eyebrow="Тембры"
+              title="Инструменты"
+              summary={ENSEMBLES.find(e => e.value === settings.ensemble)?.label}
+              collapsible={isPhone}
+            >
               <OptionButtons
                 label="Состав ансамбля"
                 idPrefix="ensemble"
@@ -1386,15 +1454,15 @@ export default function App() {
                 })}
               </div>
               <p className="field-hint small">Тембры создаются физическим моделированием струн и духовых прямо в браузере — без внешних семплов и без универсального синтезатора.</p>
-            </section>
+            </SettingsPanel>
 
-            <section className="panel" aria-labelledby="sound-settings-title">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">Звучание</p>
-                  <h2 id="sound-settings-title">Стиль и стерео</h2>
-                </div>
-              </div>
+            <SettingsPanel
+              id="sound-settings"
+              eyebrow="Звучание"
+              title="Стиль и стерео"
+              summary={`${STYLES.find(st => st.value === settings.style)?.label} · ${settings.duration} с · ${settings.stereo ? 'стерео' : 'обычное'}`}
+              collapsible={isPhone}
+            >
               <label className="field-label">Настроение</label>
               <OptionButtons
                 label="Стиль композиции"
@@ -1426,16 +1494,15 @@ export default function App() {
                 press={press}
               />
               <p className="field-hint">В пространственном стерео мелодия и бас находятся в центре, дополнительные элементы — левее и правее, а горизонтальное положение участка фото мягко управляет панорамой.</p>
-            </section>
+            </SettingsPanel>
 
-            <section className="panel" aria-labelledby="a11y-settings-title">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">Доступность</p>
-                  <h2 id="a11y-settings-title">Звуковой помощник и комфорт</h2>
-                </div>
-              </div>
-
+            <SettingsPanel
+              id="a11y-settings"
+              eyebrow="Доступность"
+              title="Звуковой помощник и комфорт"
+              summary={`Шрифт ${fontScale}%${highContrast ? ' · контраст' : ''}${a11yMode ? ' · помощник' : ''}${reduceMotion ? ' · без анимаций' : ''}`}
+              collapsible={isPhone}
+            >
               <SwitchButton
                 id="a11y-mode"
                 label="Звуковой помощник"
@@ -1509,15 +1576,15 @@ export default function App() {
                 👁 Режим для слабовидящих
               </button>
               <p className="field-hint small">Приложение совместимо с экранными дикторами (TalkBack, VoiceOver, NVDA): у кнопок есть понятные имена и состояния, порядок фокуса логичен, все действия доступны с клавиатуры.</p>
-            </section>
+            </SettingsPanel>
 
-            <section className="panel" aria-labelledby="theme-settings-title">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">Оформление</p>
-                  <h2 id="theme-settings-title">Тема</h2>
-                </div>
-              </div>
+            <SettingsPanel
+              id="theme-settings"
+              eyebrow="Оформление"
+              title="Тема"
+              summary={theme === 'dreamcore' ? 'Dreamcore' : 'Dopamine'}
+              collapsible={isPhone}
+            >
               <OptionButtons
                 label="Тема оформления"
                 idPrefix="theme-option"
@@ -1530,7 +1597,7 @@ export default function App() {
                 press={press}
               />
               <p className="field-hint">Тема меняет только внешний вид и не влияет на музыкальный алгоритм.</p>
-            </section>
+            </SettingsPanel>
           </aside>
         </main>
       )}
